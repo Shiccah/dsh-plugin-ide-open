@@ -12,22 +12,15 @@ import { apply } from '../index.js'
  * handlers over a real HTTP server, so the wire contract (methods, media type,
  * body bounds, trust fence, status codes) is exercised rather than re-described.
  *
- * @param options - `config` for the plugin and a `rejection` for the fence.
- * @returns the base URL, the routes the plugin registered, and the fence calls.
+ * @param options - `config` for the plugin and the Peer each request carries.
+ * @returns the base URL and the routes the plugin registered.
  */
-async function serve({ config, rejection } = {}) {
+async function serve({ config, peer = { principal: { kind: 'owner' } } } = {}) {
   const routes = []
-  const rejected = []
   const webServer = {
     register(route) {
       routes.push(route)
       return () => { routes.splice(routes.indexOf(route), 1) }
-    },
-  }
-  const connection = {
-    requestRejection(request) {
-      rejected.push(request)
-      return rejection
     },
   }
   const effects = []
@@ -40,10 +33,9 @@ async function serve({ config, rejection } = {}) {
   }
   apply(context, config)
   assert.equal(injections.length, 1)
-  assert.deepEqual(injections[0].dependencies, ['webServer', 'connection'])
+  assert.deepEqual(injections[0].dependencies, ['webServer'])
   injections[0].callback({
     webServer,
-    connection,
     effect(callback) { const dispose = callback(); effects.push(dispose); return dispose },
     get: name => context.get(name),
   })
@@ -55,14 +47,13 @@ async function serve({ config, rejection } = {}) {
       res.end()
       return
     }
-    return route.handler(req, res)
+    return route.handler(req, res, peer)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}`
   return {
     base,
     routes,
-    rejected,
     effects,
     // The global fetch keeps its sockets alive in a pool, and an idle keep-alive
     // socket would hold the test process open after the last assertion.
@@ -89,6 +80,7 @@ test('registers exactly the two documented routes', async (t) => {
   t.after(() => server.close())
   assert.deepEqual(server.routes.map(route => [route.kind, route.path]),
     [['exact', '/ide-open/status'], ['exact', '/ide-open/open']])
+  assert.deepEqual(server.routes.map(route => route.auth), ['required', 'required'])
 })
 
 test('status reports the resolved launcher', async (t) => {
@@ -110,14 +102,14 @@ test('status says why nothing resolved instead of failing', async (t) => {
   assert.match(body.reason, /no intellij launcher found/)
 })
 
-test('every route asks the trust fence first', async (t) => {
-  const server = await serve({ config: { command: '/bin/echo' }, rejection: 401 })
+test('every route refuses a Peer that is not the owner', async (t) => {
+  const server = await serve({ config: { command: '/bin/echo' }, peer: null })
   t.after(() => server.close())
   for (const [method, path] of [['GET', '/ide-open/status'], ['POST', '/ide-open/open']]) {
     const response = await fetch(`${server.base}${path}`, { method })
-    assert.equal(response.status, 401)
+    assert.equal(response.status, 403)
+    assert.equal((await response.json()).code, 'forbidden')
   }
-  assert.equal(server.rejected.length, 2)
 })
 
 test('a method the route does not serve is refused with Allow', async (t) => {

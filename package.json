@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ide-open",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "DeepSeek Harness plugin: clicking a file in the Web UI opens it in IntelliJ IDEA (or another JetBrains IDE) instead of the built-in right sidebar.",
   "keywords": [
     "dsh",
@@ -41,7 +41,8 @@
     }
   },
   "engines": {
-    "node": "^22.19 || >=24"
+    "node": "^22.19 || >=24",
+    "dsh": "^0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test test/*.test.js"

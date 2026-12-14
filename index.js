@@ -5,17 +5,19 @@
  * This plugin's browser half intercepts that navigation and delegates it here,
  * because only the Host can start a desktop process.
  *
- * Two routes are served on the composition's `webServer`, behind the same
- * Connection trust fence the shipped `open-in-app` routes use:
+ * Two routes are served on the composition's `webServer`. Each declares the
+ * `required` admission the shipped `open-in-app` routes use and then accepts
+ * only an owner Peer, so a remote browser session cannot start a desktop
+ * process:
  *
  * - `GET  /ide-open/status` — whether a launcher resolved, so the browser half
  *   can hand the click back to the Sidebar instead of swallowing it.
  * - `POST /ide-open/open`   — launch the IDE on one verified absolute path.
  *
- * The plugin has no runtime dependencies: every DSH capability it touches is a
- * cordis service (`webServer`, `connection`), and IDE discovery is done here
- * with `node:fs`/`node:path` so the package stays installable from a git URL
- * with no build step and no version-pinned dependency on internal packages.
+ * The plugin has no runtime dependencies: the only DSH capability it touches is
+ * the `webServer` service, and IDE discovery is done here with
+ * `node:fs`/`node:path` so the package stays installable from a git URL with no
+ * build step and no version-pinned dependency on internal packages.
  *
  * @module dsh-plugin-ide-open
  */
@@ -156,8 +158,8 @@ const JETBRAINS_APPS = {
  *
  * The plugin injects nothing at the top level: a profile without a Web surface
  * (headless, ACP) must load it as an inert row rather than hold it pending, so
- * the two services are waited for in a nested scope and the plugin stays a
- * no-op wherever they never arrive.
+ * the Web server is waited for in a nested scope and the plugin stays a no-op
+ * wherever it never arrives.
  *
  * @param ctx - the plugin's context.
  * @param config - optional configuration; see the README table.
@@ -167,27 +169,26 @@ export function apply(ctx, config) {
   const options = resolveOptions(config)
   const launcher = createLauncherCache(options)
 
-  ctx.inject(['webServer', 'connection'], (scope) => {
+  ctx.inject(['webServer'], (scope) => {
     /**
-     * Answer an untrusted or unauthenticated request through Connection's own
-     * Host/Origin fence and browser-session authentication.
-     * @param req - the incoming request.
+     * Refuse a request that is not an authenticated owner. Without a Peer the
+     * Web server's admission never ran, so the request is not trusted either.
      * @param res - the response to refuse on.
-     * @returns true when the request was rejected and answered.
+     * @param peer - the admitted Peer, when admission ran.
+     * @returns true when the request was refused and answered.
      */
-    const rejected = (req, res) => {
-      const code = scope.connection.requestRejection(req)
-      if (code === undefined) return false
-      res.statusCode = code
-      res.end()
+    const refused = (res, peer) => {
+      if (peer?.principal.kind === 'owner') return false
+      sendJson(res, 403, { code: 'forbidden', message: 'owner access required' })
       return true
     }
 
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: STATUS_PATH,
-      handler: async (req, res) => {
-        if (rejected(req, res)) return
+      handler: async (req, res, peer) => {
+        if (refused(res, peer)) return
         if (req.method !== 'GET') {
           sendMethodNotAllowed(res, 'GET')
           return
@@ -198,9 +199,10 @@ export function apply(ctx, config) {
 
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: OPEN_PATH,
-      handler: async (req, res) => {
-        if (rejected(req, res)) return
+      handler: async (req, res, peer) => {
+        if (refused(res, peer)) return
         if (req.method !== 'POST') {
           sendMethodNotAllowed(res, 'POST')
           return

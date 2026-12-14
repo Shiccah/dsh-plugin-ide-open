@@ -124,6 +124,10 @@ window.__ModuleLoader__.load({
     /**
      * Read one Session's workspace root off the Session list model.
      *
+     * DSH 0.3.0 moved the directory into the Session's `workingDirectory`
+     * projection: the live binding is authoritative, then the list row's
+     * projected value, and only then the legacy `cwd` field.
+     *
      * The service is read through `ctx.get` rather than an `inject` entry: a
      * missing model must leave this plugin inactive, never hold the whole Web
      * boot pending on a service some other composition may not mount.
@@ -135,8 +139,14 @@ window.__ModuleLoader__.load({
     function workspaceRootOf(context, sessionId) {
       if (typeof sessionId !== 'string' || sessionId === '') return undefined
       try {
-        const cwd = context.get('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId]?.cwd
-        return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
+        const sessions = context.get('sessions')
+        const live = sessions?.binding?.(sessionId)?.session?.projections
+          ?.faceOf?.('workingDirectory')?.getSnapshot?.()
+        if (typeof live === 'string' && live.length > 0) return live
+        const row = sessions?.list?.getSnapshot?.()?.byId?.[sessionId]
+        const projected = row?.projectionValues?.workingDirectory
+        if (typeof projected === 'string' && projected.length > 0) return projected
+        return typeof row?.cwd === 'string' && row.cwd.length > 0 ? row.cwd : undefined
       } catch {
         // A model mid-replacement is not a reason to drop the click.
         return undefined

@@ -106,6 +106,29 @@ test('absolutePathOf normalizes a Windows workspace root', () => {
     'C:/work/proj/src/a.ts')
 })
 
+test('absolutePathOf reads the workingDirectory projection DSH 0.3.0 moved the root into', () => {
+  const address = parseFileAddress('dsh-resource://file/session/s1/src/a.ts')
+  const binding = {
+    session: {
+      projections: {
+        faceOf: key => ({ getSnapshot: () => (key === 'workingDirectory' ? '/work/live' : undefined) }),
+      },
+    },
+  }
+  const live = { get: name => (name === 'sessions' ? { binding: () => binding } : undefined) }
+  assert.equal(absolutePathOf(live, address), '/work/live/src/a.ts')
+
+  const projected = {
+    get: name => (name === 'sessions' ? {
+      list: { getSnapshot: () => ({ byId: { s1: {
+        cwd: '/work/stale',
+        projectionValues: { workingDirectory: '/work/projected' },
+      } } }) },
+    } : undefined),
+  }
+  assert.equal(absolutePathOf(projected, address), '/work/projected/src/a.ts')
+})
+
 /**
  * Build one client plugin harness: a fake context, a Sidebar controller that
  * records what reaches it, and the calls the plugin made to the Host.
